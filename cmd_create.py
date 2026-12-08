@@ -6,13 +6,15 @@ CREATE command implementation
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 import struct
 
-from common import load_signing_material, resolve_device_id
+from common import load_signing_material, open_new_output, resolve_device_id
 from config import (
     CONFIG_SIZE,
+    DATA0000_SIZE,
     DEVICE_ID_OFF,
     DEVICE_ID_LEN,
     CERT_SIZE_OFF,
@@ -36,7 +38,6 @@ CREATE_SIZE_MAX_GIB = 32
 CREATE_SIZE_DEFAULT_GIB = 32
 SYSTEM_CLUSTER_KIB_CHOICES = (1, 2, 4, 8, 16, 32, 64)
 
-DATA0000_SIZE = 0x20000000
 BACKING_CHUNK_SIZE = GIB
 
 DATA_SECTORS_PER_CLUSTER = 0x20
@@ -221,6 +222,7 @@ def create_data0000(
     path: Path,
     config: bytes,
     *,
+    rollback: ExitStack,
     aux_cluster_kib: int | None,
     cache_cluster_kib: int | None,
     ext_cluster_kib: int | None,
@@ -229,7 +231,7 @@ def create_data0000(
     SystemPartitionLayout | None,
     SystemPartitionLayout | None,
 ]:
-    with path.open("wb") as f:
+    with open_new_output(path, rollback) as f:
         f.truncate(DATA0000_SIZE)
         f.seek(0)
         f.write(config)
@@ -268,8 +270,9 @@ def create_data0000(
 def create_data0001(
     path: Path,
     layout: DataLayout,
+    rollback: ExitStack,
 ) -> None:
-    with path.open("wb") as f:
+    with open_new_output(path, rollback) as f:
         f.truncate(layout.data0001_size)
         f.seek(0)
         f.write(make_xtaf_header(
@@ -281,7 +284,9 @@ def create_data0001(
         f.write(struct.pack(">II", 0xFFFFFFF8, 0xFFFFFFFF))
 
 
-def create_backing_store(output_dir: Path, layout: DataLayout) -> Path:
+def create_backing_store(
+    output_dir: Path, layout: DataLayout, rollback: ExitStack,
+) -> Path:
     created_total = 0
     last_path: Path | None = None
 
@@ -294,7 +299,7 @@ def create_backing_store(output_dir: Path, layout: DataLayout) -> Path:
             f"{path.name}    1 GiB"
         )
 
-        with path.open("wb") as f:
+        with open_new_output(path, rollback) as f:
             f.truncate(BACKING_CHUNK_SIZE)
             if i == 0:
                 f.seek(0)
@@ -327,7 +332,7 @@ def ensure_output_is_clean(output_dir: Path) -> None:
         for p in output_dir.iterdir()
         if p.is_file()
         and len(p.name) == 8
-        and p.name.startswith("Data")
+        and p.name.lower().startswith("data")
         and p.name[4:].isdigit()
     )
     if existing:
@@ -380,20 +385,23 @@ def cmd_create(args: argparse.Namespace) -> int:
     data0000 = args.output / "Data0000"
     data0001 = args.output / "Data0001"
 
-    print(f"Creating:             {data0000}")
-    aux_layout, cache_layout, ext_layout = create_data0000(
-        data0000,
-        config,
-        aux_cluster_kib=args.aux,
-        cache_cluster_kib=args.cache,
-        ext_cluster_kib=args.ext,
-    )
+    with ExitStack() as rollback:
+        print(f"Creating:             {data0000}")
+        aux_layout, cache_layout, ext_layout = create_data0000(
+            data0000,
+            config,
+            rollback=rollback,
+            aux_cluster_kib=args.aux,
+            cache_cluster_kib=args.cache,
+            ext_cluster_kib=args.ext,
+        )
 
-    print(f"Creating:             {data0001}")
-    create_data0001(data0001, layout)
+        print(f"Creating:             {data0001}")
+        create_data0001(data0001, layout, rollback)
 
-    print("Creating backing store:")
-    last_backing = create_backing_store(args.output, layout)
+        print("Creating backing store:")
+        last_backing = create_backing_store(args.output, layout, rollback)
+        rollback.pop_all()
 
     print_system_layout("System Aux", aux_layout)
     print_system_layout("System Cache", cache_layout)

@@ -14,6 +14,7 @@ from rsa_crypto import (
 )
 
 
+DATA0000_SIZE = 0x20000000
 CONFIG_SIZE = 0x400
 
 CERT_OFF = 0x000

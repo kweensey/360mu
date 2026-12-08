@@ -15,6 +15,7 @@ Xbox 360 Legacy USB Memory Unit Tool
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -29,27 +30,18 @@ from cmd_deviceid import cmd_deviceid
 from cmd_retarget import cmd_retarget
 
 
-VERSION = "0.1.0-dev"
+VERSION = "0.2.0"
 
 
 
 def parse_device_id(value: str) -> str:
     """Validate and normalize a 20-byte DeviceID written as 40 hex characters."""
-    text = value.strip().lower()
-
-    if len(text) != 40:
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", value):
         raise argparse.ArgumentTypeError(
             "DeviceID must be exactly 40 hexadecimal characters"
         )
 
-    try:
-        bytes.fromhex(text)
-    except ValueError as ex:
-        raise argparse.ArgumentTypeError(
-            "DeviceID must contain only hexadecimal characters"
-        ) from ex
-
-    return text
+    return value.lower()
 
 
 def parse_create_size_gib(value: str) -> int:
@@ -208,11 +200,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    parser = build_parser()
-    args = parser.parse_args()
-
     try:
+        parser = build_parser()
+        args = parser.parse_args()
         return args.func(args)
+    except KeyboardInterrupt:
+        print("\n360mu: interrupted", file=sys.stderr)
+        return 130
     except (OSError, RuntimeError, ValueError) as ex:
         print(f"360mu: error: {ex}", file=sys.stderr)
         return 1

@@ -6,6 +6,7 @@ RETARGET command implementation
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from dataclasses import dataclass
 import hashlib
 import os
@@ -14,10 +15,13 @@ import shutil
 
 from common import (
     load_signing_material,
+    open_new_output,
     resolve_device_id,
 )
 from config import (
     CONFIG_SIZE,
+    DATA0000_SIZE,
+    TYPE1_CERTIFICATE_SIZE,
     CERT_OFF,
     CERT_LEN,
     SIG_OFF,
@@ -84,10 +88,10 @@ def retarget_data0000(
         raise FileNotFoundError(source)
 
     size = source.stat().st_size
-    if size < CONFIG_SIZE:
+    if size != DATA0000_SIZE:
         raise ValueError(
-            f"input Data0000 is only {size} bytes; "
-            f"at least 0x{CONFIG_SIZE:X} bytes are required"
+            f"input Data0000 must be exactly 0x{DATA0000_SIZE:X} bytes; "
+            f"got 0x{size:X}"
         )
 
     try:
@@ -103,6 +107,12 @@ def retarget_data0000(
 
     with source.open("rb") as f:
         old_cfg = bytearray(f.read(CONFIG_SIZE))
+
+    if len(old_cfg) != CONFIG_SIZE:
+        raise ValueError("input Data0000 has a truncated configuration")
+
+    if int.from_bytes(old_cfg[CERT_SIZE_OFF:CERT_SIZE_OFF + 4], "big") != TYPE1_CERTIFICATE_SIZE:
+        raise ValueError("input Data0000 must have Type-1 CertificateSize = 0x228")
 
     old_device_id = bytes(
         old_cfg[DEVICE_ID_OFF:DEVICE_ID_OFF + DEVICE_ID_LEN]
@@ -144,47 +154,49 @@ def retarget_data0000(
         )
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, output)
+    with ExitStack() as rollback:
+        with source.open("rb") as src, open_new_output(output, rollback) as f:
+            shutil.copyfileobj(src, f, length=8 * 1024 * 1024)
+            f.seek(0)
+            f.write(new_cfg)
+            f.flush()
+            os.fsync(f.fileno())
 
-    with output.open("r+b") as f:
-        f.seek(0)
-        f.write(new_cfg)
-        f.flush()
-        os.fsync(f.fileno())
+        if output.stat().st_size != size:
+            raise RuntimeError("output size changed unexpectedly")
 
-    if output.stat().st_size != size:
-        raise RuntimeError("output size changed unexpectedly")
+        with output.open("rb") as f:
+            written_cfg = f.read(CONFIG_SIZE)
 
-    with output.open("rb") as f:
-        written_cfg = f.read(CONFIG_SIZE)
+        if written_cfg[CERT_SIZE_OFF:] != old_cfg[CERT_SIZE_OFF:]:
+            raise RuntimeError(
+                "preservation check failed: bytes 0x23C..0x3FF changed"
+            )
 
-    if written_cfg[CERT_SIZE_OFF:] != old_cfg[CERT_SIZE_OFF:]:
-        raise RuntimeError(
-            "preservation check failed: bytes 0x23C..0x3FF changed"
+        if written_cfg != bytes(new_cfg):
+            raise RuntimeError("output header verification failed")
+
+        changed_offsets = [
+            i
+            for i, (before, after) in enumerate(zip(old_cfg, new_cfg))
+            if before != after
+        ]
+
+        result = RetargetResult(
+            size=size,
+            old_device_id=old_device_id,
+            new_device_id=device_id,
+            old_signature_valid=old_signature_valid,
+            new_signature_valid=new_signature_valid,
+            old_cert_sha256=hashlib.sha256(old_cert).hexdigest(),
+            new_cert_sha256=hashlib.sha256(certificate).hexdigest(),
+            changed_byte_count=len(changed_offsets),
+            changed_min=min(changed_offsets) if changed_offsets else None,
+            changed_max=max(changed_offsets) if changed_offsets else None,
+            output_sha256=sha256_file(output),
         )
-
-    if written_cfg != bytes(new_cfg):
-        raise RuntimeError("output header verification failed")
-
-    changed_offsets = [
-        i
-        for i, (before, after) in enumerate(zip(old_cfg, new_cfg))
-        if before != after
-    ]
-
-    return RetargetResult(
-        size=size,
-        old_device_id=old_device_id,
-        new_device_id=device_id,
-        old_signature_valid=old_signature_valid,
-        new_signature_valid=new_signature_valid,
-        old_cert_sha256=hashlib.sha256(old_cert).hexdigest(),
-        new_cert_sha256=hashlib.sha256(certificate).hexdigest(),
-        changed_byte_count=len(changed_offsets),
-        changed_min=min(changed_offsets) if changed_offsets else None,
-        changed_max=max(changed_offsets) if changed_offsets else None,
-        output_sha256=sha256_file(output),
-    )
+        rollback.pop_all()
+        return result
 
 
 def cmd_retarget(args: argparse.Namespace) -> int:
