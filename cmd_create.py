@@ -33,15 +33,15 @@ from rsa_crypto import RsaPrivateKey
 GIB = 0x40000000
 SECTOR_SIZE = 0x200
 
-CREATE_SIZE_MIN_GIB = 1
-CREATE_SIZE_MAX_GIB = 32
-CREATE_SIZE_DEFAULT_GIB = 32
+CREATE_SIZE_MAX_BYTES = 32 * GIB
+CREATE_SIZE_DEFAULT_BYTES = CREATE_SIZE_MAX_BYTES
 SYSTEM_CLUSTER_KIB_CHOICES = (1, 2, 4, 8, 16, 32, 64)
 
 BACKING_CHUNK_SIZE = GIB
 
 DATA_SECTORS_PER_CLUSTER = 0x20
 DATA_CLUSTER_SIZE = DATA_SECTORS_PER_CLUSTER * SECTOR_SIZE
+CREATE_SIZE_MIN_BYTES = DATA_CLUSTER_SIZE
 DATA_HEADER_SIZE = 0x1000
 DATA_FAT_ENTRY_SIZE = 4
 DATA_FAT_ALIGN = 0x1000
@@ -61,7 +61,6 @@ FAT16_CLUSTER_LIMIT = 0xFFF0
 
 @dataclass(frozen=True)
 class DataLayout:
-    size_gib: int
     data_size: int
     cluster_count: int
     fat_size: int
@@ -90,27 +89,24 @@ def align_up(value: int, alignment: int) -> int:
     return (value + alignment - 1) & ~(alignment - 1)
 
 
-def derive_data_layout(size_gib: int) -> DataLayout:
-    if not isinstance(size_gib, int):
-        raise ValueError("size must be an integer number of GiB")
-    if not (CREATE_SIZE_MIN_GIB <= size_gib <= CREATE_SIZE_MAX_GIB):
-        raise ValueError(
-            f"size must be between {CREATE_SIZE_MIN_GIB} and "
-            f"{CREATE_SIZE_MAX_GIB} GiB"
-        )
+def derive_data_layout(data_size: int) -> DataLayout:
+    if type(data_size) is not int:
+        raise ValueError("configured size must be an integer number of bytes")
+    if not (CREATE_SIZE_MIN_BYTES <= data_size <= CREATE_SIZE_MAX_BYTES):
+        raise ValueError("size must be between 16 KiB and 32 GiB")
+    if data_size % DATA_CLUSTER_SIZE:
+        raise ValueError("size must be a multiple of 16 KiB")
 
-    data_size = size_gib * GIB
     cluster_count = data_size // DATA_CLUSTER_SIZE
     fat_raw_size = (cluster_count + 1) * DATA_FAT_ENTRY_SIZE
     fat_size = align_up(fat_raw_size, DATA_FAT_ALIGN)
 
     return DataLayout(
-        size_gib=size_gib,
         data_size=data_size,
         cluster_count=cluster_count,
         fat_size=fat_size,
         data0001_size=DATA_HEADER_SIZE + fat_size,
-        backing_file_count=data_size // BACKING_CHUNK_SIZE,
+        backing_file_count=(data_size + BACKING_CHUNK_SIZE - 1) // BACKING_CHUNK_SIZE,
     )
 
 
@@ -293,22 +289,23 @@ def create_backing_store(
     for i in range(layout.backing_file_count):
         path = output_dir / f"Data{i + 2:04d}"
         last_path = path
+        file_size = min(BACKING_CHUNK_SIZE, layout.data_size - created_total)
 
         print(
             f"  [{i + 1:02d}/{layout.backing_file_count:02d}] "
-            f"{path.name}    1 GiB"
+            f"{path.name}    {file_size:,} bytes"
         )
 
         with open_new_output(path, rollback) as f:
-            f.truncate(BACKING_CHUNK_SIZE)
+            f.truncate(file_size)
             if i == 0:
                 f.seek(0)
                 f.write(b"\xFF" * DATA_CLUSTER_SIZE)
 
         actual = path.stat().st_size
-        if actual != BACKING_CHUNK_SIZE:
+        if actual != file_size:
             raise RuntimeError(
-                f"{path.name}: expected 0x{BACKING_CHUNK_SIZE:X} bytes, "
+                f"{path.name}: expected 0x{file_size:X} bytes, "
                 f"got 0x{actual:X}"
             )
         created_total += actual
@@ -377,10 +374,10 @@ def cmd_create(args: argparse.Namespace) -> int:
     ensure_output_is_clean(args.output)
 
     print(f"Output:               {args.output}")
-    print(f"Configured Data:      {layout.size_gib} GiB")
+    print(f"Configured Data:      {layout.data_size:,} bytes ({layout.data_size // 1024:,} KiB)")
     print(f"Data clusters:        {layout.cluster_count:,} × 16 KiB")
     print(f"Data0001 size:        0x{layout.data0001_size:X} bytes")
-    print(f"Backing files:        {layout.backing_file_count} × 1 GiB")
+    print(f"Backing files:        {layout.backing_file_count} (up to 1 GiB each)")
 
     data0000 = args.output / "Data0000"
     data0001 = args.output / "Data0001"

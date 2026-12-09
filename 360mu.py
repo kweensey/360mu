@@ -20,9 +20,9 @@ import sys
 from pathlib import Path
 
 from cmd_create import (
-    CREATE_SIZE_DEFAULT_GIB,
-    CREATE_SIZE_MAX_GIB,
-    CREATE_SIZE_MIN_GIB,
+    CREATE_SIZE_DEFAULT_BYTES,
+    GIB,
+    derive_data_layout,
     SYSTEM_CLUSTER_KIB_CHOICES,
     cmd_create,
 )
@@ -30,7 +30,7 @@ from cmd_deviceid import cmd_deviceid
 from cmd_retarget import cmd_retarget
 
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 
@@ -44,19 +44,20 @@ def parse_device_id(value: str) -> str:
     return value.lower()
 
 
-def parse_create_size_gib(value: str) -> int:
-    try:
-        size = int(value, 10)
-    except ValueError as ex:
-        raise argparse.ArgumentTypeError("size must be an integer number of GiB") from ex
-
-    if not (CREATE_SIZE_MIN_GIB <= size <= CREATE_SIZE_MAX_GIB):
+def parse_create_size(value: str) -> int:
+    match = re.fullmatch(r"([0-9]+)(KiB|MiB|GiB)?", value, re.IGNORECASE)
+    if not match:
         raise argparse.ArgumentTypeError(
-            f"size must be between {CREATE_SIZE_MIN_GIB} and "
-            f"{CREATE_SIZE_MAX_GIB} GiB"
+            "size must be an integer with optional KiB, MiB or GiB suffix"
         )
 
-    return size
+    unit = (match.group(2) or "GiB").lower()
+    multiplier = {"kib": 1024, "mib": 1024**2, "gib": GIB}[unit]
+    try:
+        data_size = int(match.group(1)) * multiplier
+        return derive_data_layout(data_size).data_size
+    except ValueError as ex:
+        raise argparse.ArgumentTypeError(str(ex)) from ex
 
 
 def add_usb_identity_arguments(parser: argparse.ArgumentParser) -> None:
@@ -136,13 +137,12 @@ def build_parser() -> argparse.ArgumentParser:
     add_usb_identity_arguments(create)
     create.add_argument(
         "--size",
-        metavar="GIB",
-        type=parse_create_size_gib,
-        default=CREATE_SIZE_DEFAULT_GIB,
+        metavar="SIZE",
+        type=parse_create_size,
+        default=CREATE_SIZE_DEFAULT_BYTES,
         help=(
-            f"configured Data capacity in GiB "
-            f"({CREATE_SIZE_MIN_GIB}..{CREATE_SIZE_MAX_GIB}; "
-            f"default: {CREATE_SIZE_DEFAULT_GIB})"
+            "configured Data capacity (16 KiB..32 GiB, 16 KiB aligned); "
+            "bare integers mean GiB; suffix KiB, MiB or GiB; default: 32 GiB"
         ),
     )
 
