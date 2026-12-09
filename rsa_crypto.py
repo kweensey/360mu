@@ -194,16 +194,21 @@ def verify_stored_sha1(
     n: int,
     e: int,
 ) -> bool:
-    k = (n.bit_length() + 7) // 8
+    # Legacy configuration signatures use RSA-1024 exclusively.
+    if n.bit_length() != 1024 or n % 2 == 0:
+        return False
+    if not (3 <= e < n) or e % 2 == 0:
+        return False
 
+    k = 128
     if len(stored_signature) != k:
         return False
 
-    normal_sig = stored_signature[::-1]
-    recovered = pow(
-        int.from_bytes(normal_sig, "big"),
-        e,
-        n,
-    ).to_bytes(k, "big")
+    # The RSA signature representative must be in [0, n - 1].
+    signature = int.from_bytes(stored_signature, "little")
+    if signature >= n:
+        return False
+
+    recovered = pow(signature, e, n).to_bytes(k, "big")
 
     return recovered == emsa_pkcs1_v1_5_sha1(payload, k)
