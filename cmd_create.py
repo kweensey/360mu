@@ -11,7 +11,12 @@ from dataclasses import dataclass
 from pathlib import Path
 import struct
 
-from common import load_signing_material, open_new_output, resolve_device_id
+from common import (
+    ensure_free_space,
+    load_signing_material,
+    open_new_output,
+    resolve_device_id,
+)
 from config import (
     CONFIG_SIZE,
     DATA0000_SIZE,
@@ -372,6 +377,9 @@ def cmd_create(args: argparse.Namespace) -> int:
     )
 
     ensure_output_is_clean(args.output)
+    ensure_free_space(
+        args.output, DATA0000_SIZE + layout.data0001_size + layout.data_size
+    )
 
     print(f"Output:               {args.output}")
     print(f"Configured Data:      {layout.data_size:,} bytes ({layout.data_size // 1024:,} KiB)")

@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 import os
+import shutil
 import sys
 from typing import BinaryIO
 from pathlib import Path
@@ -48,6 +49,17 @@ def load_signing_material() -> tuple[bytes, RsaPrivateKey]:
     private_key = load_pkcs8_rsa_private(private_key_path)
     certificate = console_cert_path.read_bytes()
     return certificate, private_key
+
+
+def ensure_free_space(directory: Path, required: int) -> None:
+    """Require enough free space for the logical output size."""
+    available = shutil.disk_usage(directory).free
+    if available < required:
+        raise OSError(
+            f"insufficient free space on destination: {directory}; "
+            f"required {required:,} bytes, available {available:,} bytes "
+            f"(short by {required - available:,} bytes)"
+        )
 
 
 def open_new_output(path: Path, rollback: ExitStack) -> BinaryIO:

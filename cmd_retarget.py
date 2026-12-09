@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 
 from common import (
+    ensure_free_space,
     load_signing_material,
     open_new_output,
     resolve_device_id,
@@ -154,6 +155,7 @@ def retarget_data0000(
         )
 
     output.parent.mkdir(parents=True, exist_ok=True)
+    ensure_free_space(output.parent, size)
     with ExitStack() as rollback:
         with source.open("rb") as src, open_new_output(output, rollback) as f:
             shutil.copyfileobj(src, f, length=8 * 1024 * 1024)
