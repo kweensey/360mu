@@ -19,6 +19,7 @@ import re
 import sys
 from pathlib import Path
 
+from cmd_check import cmd_check
 from cmd_create import (
     CREATE_SIZE_DEFAULT_BYTES,
     GIB,
@@ -30,7 +31,7 @@ from cmd_deviceid import cmd_deviceid
 from cmd_retarget import cmd_retarget
 
 
-VERSION = "0.3.0"
+VERSION = "0.5.0"
 
 
 
@@ -195,6 +196,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_usb_identity_arguments(retarget)
     retarget.set_defaults(func=cmd_retarget)
+
+    # ==================================================================
+    # check
+    # ==================================================================
+    check = sub.add_parser(
+        "check",
+        help="inspect a legacy USB memory unit on a Windows drive",
+        description="Read-only checks of a legacy configured USB memory unit.",
+    )
+    check.add_argument(
+        "target",
+        metavar="TARGET",
+        help="Windows USB drive, e.g. E:",
+    )
+    check.set_defaults(func=cmd_check)
 
     return parser
 

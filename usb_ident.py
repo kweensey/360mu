@@ -121,7 +121,7 @@ def _decode_usb_string_descriptor(raw: bytes) -> str:
     return raw[2:n].decode("utf-16le", errors="replace")
 
 
-def _normalize_windows_drive(target: str) -> str:
+def normalize_windows_drive(target: str) -> str:
     t = target.strip().replace("/", "\\")
     m = re.fullmatch(r"([A-Za-z]):(?:\\)?", t)
     if not m:
@@ -353,7 +353,7 @@ def _win_ioctl(handle, code: int, in_buf, in_len: int, out_buf, out_len: int) ->
 
 
 def _volume_disk_number(target: str) -> int:
-    drive = _normalize_windows_drive(target)
+    drive = normalize_windows_drive(target)
     h = _win_open(rf"\\.\{drive}")
     try:
         info = STORAGE_DEVICE_NUMBER()
@@ -753,10 +753,28 @@ def _usb_instance_serial(instance_id: str) -> str:
     return instance_id.rsplit("\\", 1)[1] if "\\" in instance_id else ""
 
 
+def get_volume_filesystem(target: str) -> str:
+    """Return the filesystem name of a Windows drive using GetVolumeInformationW."""
+    if os.name != "nt":
+        raise RuntimeError("volume filesystem detection requires Windows")
+    root = normalize_windows_drive(target) + "\\"
+    filesystem = ctypes.create_unicode_buffer(256)
+    query = kernel32.GetVolumeInformationW
+    query.argtypes = [
+        wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD,
+        wintypes.LPDWORD, wintypes.LPDWORD, wintypes.LPDWORD,
+        wintypes.LPWSTR, wintypes.DWORD,
+    ]
+    query.restype = wintypes.BOOL
+    if not query(root, None, 0, None, None, None, filesystem, len(filesystem)):
+        raise _win_error(f"GetVolumeInformationW({root})")
+    return filesystem.value
+
+
 def identify_usb(target: str) -> UsbIdentity:
     """Discover a physical USB device and calculate its legacy DeviceID."""
     _require_windows()
-    drive = _normalize_windows_drive(target)
+    drive = normalize_windows_drive(target)
 
     disk_number = _volume_disk_number(drive)
     disk_size, bytes_per_sector, geometry_source = _physical_disk_geometry(
