@@ -31,7 +31,7 @@ from cmd_deviceid import cmd_deviceid
 from cmd_retarget import cmd_retarget
 
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 
 
