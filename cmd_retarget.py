@@ -155,7 +155,7 @@ def retarget_data0000(
         )
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    ensure_free_space(output.parent, size)
+    ensure_free_space(output.parent, (size,))
     with ExitStack() as rollback:
         with source.open("rb") as src, open_new_output(output, rollback) as f:
             shutil.copyfileobj(src, f, length=8 * 1024 * 1024)

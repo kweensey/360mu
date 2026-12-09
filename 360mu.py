@@ -31,7 +31,7 @@ from cmd_deviceid import cmd_deviceid
 from cmd_retarget import cmd_retarget
 
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 
 
@@ -45,11 +45,14 @@ def parse_device_id(value: str) -> str:
     return value.lower()
 
 
-def parse_create_size(value: str) -> int:
+def parse_create_size(value: str) -> int | None:
+    if value.lower() == "auto":
+        return None
+
     match = re.fullmatch(r"([0-9]+)(KiB|MiB|GiB)?", value, re.IGNORECASE)
     if not match:
         raise argparse.ArgumentTypeError(
-            "size must be an integer with optional KiB, MiB or GiB suffix"
+            "size must be auto or an integer with optional KiB, MiB or GiB suffix"
         )
 
     unit = (match.group(2) or "GiB").lower()
@@ -143,7 +146,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=CREATE_SIZE_DEFAULT_BYTES,
         help=(
             "configured Data capacity (16 KiB..32 GiB, 16 KiB aligned); "
-            "bare integers mean GiB; suffix KiB, MiB or GiB; default: 32 GiB"
+            "bare integers mean GiB; suffix KiB, MiB or GiB; "
+            "auto: maximum fitting capacity; default: 32 GiB"
         ),
     )
 

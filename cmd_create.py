@@ -12,7 +12,9 @@ from pathlib import Path
 import struct
 
 from common import (
+    allocated_output_size,
     ensure_free_space,
+    get_destination_space,
     load_signing_material,
     open_new_output,
     resolve_device_id,
@@ -113,6 +115,40 @@ def derive_data_layout(data_size: int) -> DataLayout:
         data0001_size=DATA_HEADER_SIZE + fat_size,
         backing_file_count=(data_size + BACKING_CHUNK_SIZE - 1) // BACKING_CHUNK_SIZE,
     )
+
+
+def container_file_sizes(layout: DataLayout) -> tuple[int, ...]:
+    """Return the logical length of each file in the MU container."""
+    full, tail = divmod(layout.data_size, BACKING_CHUNK_SIZE)
+    sizes = (DATA0000_SIZE, layout.data0001_size) + (BACKING_CHUNK_SIZE,) * full
+    return sizes + (tail,) if tail else sizes
+
+
+def allocated_container_size(layout: DataLayout, allocation_unit: int) -> int:
+    return allocated_output_size(container_file_sizes(layout), allocation_unit)
+
+
+def derive_auto_layout(available: int, allocation_unit: int) -> DataLayout:
+    """Find the largest supported cluster-aligned capacity that fits the estimate."""
+    minimum = derive_data_layout(CREATE_SIZE_MIN_BYTES)
+    required = allocated_container_size(minimum, allocation_unit)
+    if available < required:
+        raise OSError(
+            f"insufficient free space for minimum MU: required {required:,} bytes "
+            f"(estimated), available {available:,} bytes "
+            f"(short by {required - available:,} bytes)"
+        )
+
+    low = minimum.cluster_count
+    high = CREATE_SIZE_MAX_BYTES // DATA_CLUSTER_SIZE
+    while low < high:
+        middle = (low + high + 1) // 2
+        candidate = derive_data_layout(middle * DATA_CLUSTER_SIZE)
+        if allocated_container_size(candidate, allocation_unit) <= available:
+            low = middle
+        else:
+            high = middle - 1
+    return derive_data_layout(low * DATA_CLUSTER_SIZE)
 
 
 def derive_system_layout(
@@ -367,7 +403,16 @@ def print_system_layout(
 def cmd_create(args: argparse.Namespace) -> int:
     device_id = resolve_device_id(args)
     certificate, private_key = load_signing_material()
-    layout = derive_data_layout(args.size)
+    ensure_output_is_clean(args.output)
+    if args.size is None:
+        available, allocation_unit = get_destination_space(args.output)
+        layout = derive_auto_layout(available, allocation_unit)
+        required = allocated_container_size(layout, allocation_unit)
+        print(f"Available space:      {available:,} bytes")
+        print(f"Host allocation unit: {allocation_unit:,} bytes")
+        print(f"Auto required space:  {required:,} bytes (estimated)")
+    else:
+        layout = derive_data_layout(args.size)
 
     config = build_config(
         certificate,
@@ -376,10 +421,7 @@ def cmd_create(args: argparse.Namespace) -> int:
         layout.data_size,
     )
 
-    ensure_output_is_clean(args.output)
-    ensure_free_space(
-        args.output, DATA0000_SIZE + layout.data0001_size + layout.data_size
-    )
+    ensure_free_space(args.output, container_file_sizes(layout))
 
     print(f"Output:               {args.output}")
     print(f"Configured Data:      {layout.data_size:,} bytes ({layout.data_size // 1024:,} KiB)")
