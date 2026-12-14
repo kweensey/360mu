@@ -1,17 +1,12 @@
 # 360mu
 
-Command-line tool for creating, retargeting and checking legacy Xbox 360 USB Memory Units (the original **Configure Now** storage format).
+Command-line tool for creating, retargeting and checking legacy Xbox 360 USB Memory Units (the original **Configure Now** storage format)
 
 ## Requirements
 
-- Python 3.10 or newer. No additional packages required.
-- Windows for automatic USB device identification and `check`.
-- A FAT32-formatted USB drive for use on the Xbox 360.
-- A matching console certificate and private key for `create` and `retarget`:
-  - `cert/console-cert.bin` — 424-byte console certificate.
-  - `cert/private.pem` — unencrypted RSA-1024 private key in PKCS#8 PEM format.
-
-Place the `cert` directory alongside `360mu.py`. Use only signing material you are authorized to use. `deviceid` and `check` do not require these files.
+- Python 3.10 or newer. No additional packages required
+- Windows for automatic USB device identification and `check`
+- A FAT32-formatted USB drive for use on the Xbox 360
 
 ## Usage
 
